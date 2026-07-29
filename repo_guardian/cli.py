@@ -1,0 +1,55 @@
+"""repo-guardian: AI-assisted GitHub issue/PR maintenance CLI.
+
+Usage:
+    repo-guardian convert-issues --dir ./issues
+    repo-guardian fix-labels
+    repo-guardian link-prs
+    repo-guardian audit --path /path/to/project
+"""
+import typer
+
+from .commands import convert_issues, link_prs, audit_codebase
+
+app = typer.Typer(help="AI-assisted GitHub issue/PR maintenance CLI.")
+
+
+@app.command("convert-issues")
+def convert_issues_cmd(
+    dir: str = typer.Option(..., "--dir", help="Folder of .md files to upload as issues."),
+    keep_files: bool = typer.Option(False, "--keep-files", help="Don't delete .md files after upload."),
+):
+    """Upload markdown files as GitHub issues (title = first '# ' line, 'Labels:' line sets labels)."""
+    convert_issues.convert_markdown_dir(dir, delete_after=not keep_files)
+
+
+@app.command("fix-labels")
+def fix_labels_cmd(
+    label: str = typer.Option(None, "--label", help="Label to apply. Defaults to DEFAULT_LABEL in .env."),
+):
+    """Apply a fallback label to any open issue that currently has zero labels."""
+    convert_issues.fix_unlabeled_issues(label)
+
+
+@app.command("link-prs")
+def link_prs_cmd():
+    """AI-verify which open PRs solve which open issues, and link/comment accordingly.
+    Caches results by commit SHA so unchanged PRs don't re-spend AI tokens."""
+    link_prs.link_prs_and_issues()
+
+
+@app.command("audit")
+def audit_cmd(
+    path: str = typer.Option(..., "--path", help="Local project directory to scan."),
+    max_bugs: int = typer.Option(2, "--max-bugs", help="Max new issues to file per run."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Print findings without creating issues."),
+):
+    """Scan a local codebase and file GitHub issues for new bugs found by AI review."""
+    audit_codebase.audit_and_create_issues(path, max_bugs=max_bugs, dry_run=dry_run)
+
+
+def main():
+    app()
+
+
+if __name__ == "__main__":
+    main()

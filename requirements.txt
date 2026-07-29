@@ -1,0 +1,6 @@
+PyGithub>=2.3
+python-dotenv>=1.0
+requests>=2.31
+typer>=0.12
+google-genai>=0.3
+groq>=0.9
