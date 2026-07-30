@@ -28,10 +28,12 @@ cp .env.example .env
 repo-guardian convert-issues --dir ./issues
 repo-guardian fix-labels --label bug
 repo-guardian link-prs
+repo-guardian link-prs --pr 1570 --dry-run       # preview linking for one PR
 repo-guardian audit --path /path/to/your/project --dry-run
 repo-guardian audit --path /path/to/your/project
 repo-guardian review
-repo-guardian review --auto-merge   # opt-in only, see caution below
+repo-guardian review --pr 1570 --dry-run         # preview a review for one PR, no post/merge
+repo-guardian review --auto-merge                # opt-in only, see caution below
 ```
 
 Run `repo-guardian --help` or `repo-guardian <command> --help` for full option lists.
@@ -41,12 +43,23 @@ Run `repo-guardian --help` or `repo-guardian <command> --help` for full option l
 - `link-prs`, `audit`, and `review` (without `--auto-merge`) never merge or delete
   anything on their own — they only create/edit issues, comment, and edit PR
   descriptions. Merging stays a human decision by default.
-- `--auto-merge` on `review` will merge a PR the moment the AI review text contains
-  the approval phrase and GitHub reports it mergeable — no human in the loop. Only
-  enable this on a repo/branch where you're comfortable with that, and be aware an
-  AI text match is not a substitute for real CI or human review.
+- `--auto-merge` on `review` merges a PR only when the AI verdict is MERGE, GitHub
+  reports it mergeable, AND the PR's CI/CD checks are green — a failing or still-running
+  CI run forces DO_NOT_MERGE in code, regardless of what the AI concluded.
+- `--pr <number>` targets a single PR for `review` or `link-prs` instead of looping over
+  every open PR — useful for testing a fix cheaply. It also bypasses the SHA cache, so
+  it always runs a fresh AI pass on that PR even if it was already reviewed/linked.
+- `--dry-run` on `review` or `link-prs` previews what would happen (review verdict,
+  planned issue links/comments) without posting anything or writing to GitHub.
+- `--max-diff-chars` (default 15000, `review`/`link-prs`) and `--max-chars` (default
+  12000, `audit`) cap how much code gets sent to the AI per request. Lower these if you
+  hit a 413 "request too large" error from your provider's token-per-minute limit.
 - `link-prs` and `audit` cache their AI results in `.repo_guardian_memory/` (gitignored)
   so repeated runs on unchanged content skip the AI call entirely.
+- Every run of `review` and `link-prs` (including dry-runs and errors) is appended to
+  `.repo_guardian_logs/<command>.jsonl` (gitignored) — a simple newline-delimited JSON
+  history you can grep, tail, or load into a script, so results aren't lost once the
+  terminal closes.
 - Requires a GitHub Personal Access Token with `repo` scope for the target repository.
 
 ## License

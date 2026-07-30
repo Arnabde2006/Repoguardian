@@ -31,10 +31,17 @@ def fix_labels_cmd(
 
 
 @app.command("link-prs")
-def link_prs_cmd():
+def link_prs_cmd(
+    pr: int = typer.Option(None, "--pr", help="Target a single PR number instead of all open PRs. Bypasses the SHA cache."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Preview linking actions without writing to GitHub."),
+    max_diff_chars: int = typer.Option(
+        15000, "--max-diff-chars",
+        help="Hard cap on diff size sent to the AI. Lower this if you hit a 413 'request too large' error.",
+    ),
+):
     """AI-verify which open PRs solve which open issues, and link/comment accordingly.
-    Caches results by commit SHA so unchanged PRs don't re-spend AI tokens."""
-    link_prs.link_prs_and_issues()
+    Caches results by commit SHA so unchanged PRs don't re-spend AI tokens (unless --pr is used)."""
+    link_prs.link_prs_and_issues(pr_number=pr, dry_run=dry_run, max_diff_chars=max_diff_chars)
 
 
 @app.command("audit")
@@ -61,13 +68,22 @@ def audit_cmd(
 def review_cmd(
     auto_merge: bool = typer.Option(
         False, "--auto-merge",
-        help="Merge a PR automatically if the AI review approves it AND GitHub reports it mergeable. "
+        help="Merge a PR automatically if the AI review approves it AND GitHub reports it mergeable AND CI/CD passed. "
              "Off by default -- review comments are posted either way; merging stays manual unless you opt in.",
     ),
     delay: int = typer.Option(5, "--delay", help="Seconds to pause between PR reviews (rate-limit courtesy)."),
+    pr: int = typer.Option(None, "--pr", help="Target a single PR number instead of all open PRs. Forces a fresh review even if already reviewed."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Preview the review comment and verdict without posting or merging."),
+    max_diff_chars: int = typer.Option(
+        15000, "--max-diff-chars",
+        help="Hard cap on diff size sent to the AI. Lower this if you hit a 413 'request too large' error.",
+    ),
 ):
     """Post a structured AI code review comment on each open PR."""
-    review_prs.review_open_pull_requests(auto_merge=auto_merge, delay_seconds=delay)
+    review_prs.review_open_pull_requests(
+        auto_merge=auto_merge, delay_seconds=delay, pr_number=pr,
+        dry_run=dry_run, max_diff_chars=max_diff_chars,
+    )
 
 
 def main():

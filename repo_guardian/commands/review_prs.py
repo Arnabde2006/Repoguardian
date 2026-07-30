@@ -10,8 +10,11 @@ just the PR author's own description of what they did.
 
 CI/CD status is fetched from GitHub's Checks API and Statuses API and is
 enforced IN CODE, not just mentioned in the prompt -- a failing CI run forces
-DO_NOT_MERGE regardless of what the AI says, since relying on the model to
-remember to check this is exactly the failure mode that motivated this fix.
+DO_NOT_MERGE regardless of what the AI says.
+
+Diff size sent to the AI is capped to avoid 413 "request too large" errors.
+Every run (including dry-run and errors) is logged to a local JSONL file via
+repo_guardian.logs, and a single PR can be targeted directly with --pr.
 """
 import re
 import time
@@ -19,6 +22,7 @@ import time
 from ..ai_providers import analyze_with_ai_fallback
 from ..github_client import get_repo
 from .. import console
+from .. import logs
 
 REVIEW_MARKER = "Issue Resolution Check"
 VERDICT_RE = re.compile(r"VERDICT:\s*(MERGE|DO_NOT_MERGE)", re.IGNORECASE)
@@ -29,8 +33,6 @@ CLOSES_RE = re.compile(
 
 
 def _find_linked_issue_numbers(pr_body: str) -> list:
-    """Extract issue numbers referenced via GitHub's closing keywords
-    (Closes/Fixes/Resolves #N), plus this project's own "Fixes part of #N" convention."""
     numbers = {int(n) for n in CLOSES_RE.findall(pr_body or "")}
     return sorted(numbers)
 
@@ -54,10 +56,6 @@ def _fetch_linked_issues_text(repo, pr_body: str) -> str:
 
 
 def _get_ci_status(repo, sha: str):
-    """Returns (state, detail) where state is one of:
-    'success', 'failure', 'pending', 'unknown'.
-    Checks both the legacy Statuses API and the newer Checks API (GitHub
-    Actions reports through Checks, older CI integrations often use Statuses)."""
     states = []
     detail_lines = []
 
@@ -69,7 +67,7 @@ def _get_ci_status(repo, sha: str):
     try:
         combined = commit.get_combined_status()
         if combined.total_count > 0:
-            states.append(combined.state)  # success / failure / pending / error
+            states.append(combined.state)
             detail_lines.append(f"Statuses API: {combined.state} ({combined.total_count} status(es))")
     except Exception:
         pass
@@ -77,7 +75,7 @@ def _get_ci_status(repo, sha: str):
     try:
         runs = list(commit.get_check_runs())
         if runs:
-            conclusions = [r.conclusion for r in runs]  # None while in progress
+            conclusions = [r.conclusion for r in runs]
             names_and_conclusions = [f"{r.name}={r.conclusion or 'in_progress'}" for r in runs]
             detail_lines.append("Check runs: " + ", ".join(names_and_conclusions))
 
@@ -104,6 +102,18 @@ def _get_ci_status(repo, sha: str):
         overall = "unknown"
 
     return overall, "; ".join(detail_lines) if detail_lines else overall
+
+
+def _build_combined_diff(pr, max_diff_chars: int) -> str:
+    diff_data = [f"File: {f.filename}\nPatch:\n{f.patch}\n" for f in pr.get_files()]
+    combined = "\n".join(diff_data)
+    if len(combined) > max_diff_chars:
+        console.warn(
+            f"Diff is {len(combined)} chars, trimming to {max_diff_chars} "
+            f"to stay under the AI provider's per-request token limit."
+        )
+        combined = combined[:max_diff_chars] + "\n\n[...diff truncated to fit token budget...]"
+    return combined
 
 
 def _build_prompt(pr, conflict_status: str, ci_status: str, ci_detail: str, combined_diff: str, linked_issues_text: str) -> str:
@@ -143,13 +153,11 @@ Provide a review structured with exactly these sections:
 
 CRITICAL RULES:
 - No emojis.
-- Section 3 (Blocking Issues) and section 4 (Suggestions) must not overlap --
-  anything you'd only ask for as a "consider adding" or "nice to have" belongs
-  in Suggestions, not Blocking Issues.
+- Section 3 (Blocking Issues) and section 4 (Suggestions) must not overlap.
 - Your verdict MUST be consistent with section 3: if Blocking Issues is
   "None", the verdict MUST be MERGE. If Blocking Issues lists at least one
-  item (including a failing CI/CD status), the verdict MUST be DO_NOT_MERGE.
-  Do not let section 4 (Suggestions) influence the verdict.
+  item, the verdict MUST be DO_NOT_MERGE. Do not let section 4 (Suggestions)
+  influence the verdict.
 - At the very bottom, on its own line, output exactly one of:
   VERDICT: MERGE
   VERDICT: DO_NOT_MERGE
@@ -157,16 +165,29 @@ CRITICAL RULES:
 
 
 def _extract_verdict(review_comment: str):
-    """Returns True (merge), False (do not merge), or None (couldn't parse)."""
     match = VERDICT_RE.search(review_comment)
     if not match:
         return None
     return match.group(1).upper() == "MERGE"
 
 
-def review_open_pull_requests(auto_merge: bool = False, delay_seconds: int = 5) -> None:
+def review_open_pull_requests(
+    auto_merge: bool = False,
+    delay_seconds: int = 5,
+    pr_number: int = None,
+    dry_run: bool = False,
+    max_diff_chars: int = 15000,
+) -> None:
     repo = get_repo()
-    open_prs = list(repo.get_pulls(state="open"))
+
+    if pr_number is not None:
+        try:
+            open_prs = [repo.get_pull(pr_number)]
+        except Exception as e:
+            console.error(f"Could not fetch PR #{pr_number}: {console.short_error(e)}")
+            return
+    else:
+        open_prs = list(repo.get_pulls(state="open"))
 
     for pr in open_prs:
         console.rule(f"PR #{pr.number}: {pr.title}")
@@ -177,12 +198,15 @@ def review_open_pull_requests(auto_merge: bool = False, delay_seconds: int = 5) 
         latest_commit_time = commits[-1].commit.author.date if commits else None
         latest_sha = commits[-1].sha if commits else None
 
-        if already_reviewed and latest_commit_time:
+        if already_reviewed and latest_commit_time and pr_number is None:
             last_review_time = max(
                 (c.created_at for c in comments if REVIEW_MARKER in c.body), default=None
             )
             if last_review_time and last_review_time >= latest_commit_time:
                 console.info("Skipping: already reviewed, no new commits since.")
+                logs.log_event("review", {
+                    "pr_number": pr.number, "title": pr.title, "action": "skipped_already_reviewed",
+                })
                 continue
 
         mergeable = pr.mergeable
@@ -198,58 +222,77 @@ def review_open_pull_requests(auto_merge: bool = False, delay_seconds: int = 5) 
             ci_status, ci_detail = "unknown", "No commits found on this PR."
         console.info(f"CI/CD status: {ci_status} ({ci_detail})")
 
-        diff_data = [f"File: {f.filename}\nPatch:\n{f.patch}\n" for f in pr.get_files()]
-        combined_diff = "\n".join(diff_data)
-
+        combined_diff = _build_combined_diff(pr, max_diff_chars)
         linked_issues_text = _fetch_linked_issues_text(repo, pr.body)
         prompt = _build_prompt(pr, conflict_status, ci_status, ci_detail, combined_diff, linked_issues_text)
 
+        log_record = {
+            "pr_number": pr.number, "title": pr.title, "ci_status": ci_status,
+            "mergeable": mergeable, "dry_run": dry_run, "auto_merge": auto_merge,
+        }
+
         try:
             review_comment = analyze_with_ai_fallback(prompt)
-            console.info("Posting review comment...")
-            pr.create_issue_comment(review_comment)
-
             verdict = _extract_verdict(review_comment)
 
-            # Hard, code-level override: CI status is enforced here regardless
-            # of what the AI concluded. This is deliberately not left to the
-            # prompt alone.
             if ci_status == "failure":
                 if verdict is True:
                     console.warn(
-                        f"PR #{pr.number}: AI said MERGE but CI/CD status is 'failure'. "
-                        f"Overriding to DO_NOT_MERGE."
+                        f"PR #{pr.number}: AI said MERGE but CI/CD status is 'failure'. Overriding to DO_NOT_MERGE."
                     )
                 verdict = False
             elif ci_status == "pending" and verdict is True:
-                console.warn(
-                    f"PR #{pr.number}: AI said MERGE but CI/CD is still 'pending'. "
-                    f"Holding off merge until checks complete."
-                )
+                console.warn(f"PR #{pr.number}: AI said MERGE but CI/CD is still 'pending'. Holding off.")
                 verdict = False
+
+            log_record["verdict"] = verdict
+            log_record["review_preview"] = review_comment[:500]
+
+            if dry_run:
+                console.info("[dry-run] Would post this review comment (not posted):")
+                console.info(review_comment[:500] + ("..." if len(review_comment) > 500 else ""))
+                console.info(f"[dry-run] Verdict would be: {'MERGE' if verdict else 'DO_NOT_MERGE' if verdict is False else 'UNPARSEABLE'}")
+                log_record["action"] = "dry_run_preview"
+                logs.log_event("review", log_record)
+                time.sleep(delay_seconds)
+                continue
+
+            console.info("Posting review comment...")
+            pr.create_issue_comment(review_comment)
 
             if verdict is None:
                 console.warn(
                     f"PR #{pr.number}: could not parse a VERDICT line from the AI response. "
                     f"Treating as not-approved -- check the comment manually."
                 )
+                log_record["action"] = "unparseable_verdict"
             elif verdict is True:
                 if auto_merge and mergeable is True:
                     console.info(f"--auto-merge set and PR approved. Merging PR #{pr.number}...")
                     try:
                         pr.merge(commit_message=f"Auto-merging PR #{pr.number} via repo-guardian")
                         console.success(f"Merged PR #{pr.number}.")
+                        log_record["action"] = "merged"
                     except Exception as merge_err:
                         console.error(f"Merge failed: {console.short_error(merge_err)}")
+                        log_record["action"] = "merge_failed"
+                        log_record["error"] = console.short_error(merge_err)
                 else:
                     console.success(
                         f"PR #{pr.number} approved. Auto-merge is off (or not mergeable) -- merge manually."
                     )
+                    log_record["action"] = "approved_manual_merge"
             else:
                 console.warn(f"PR #{pr.number} did not pass review (blocking issue(s) found, or CI not green).")
+                log_record["action"] = "rejected"
+
+            logs.log_event("review", log_record)
 
         except Exception as err:
             console.error(f"PR #{pr.number}: {console.short_error(err)}")
+            log_record["action"] = "error"
+            log_record["error"] = console.short_error(err)
+            logs.log_event("review", log_record)
 
         time.sleep(delay_seconds)
 
