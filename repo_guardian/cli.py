@@ -8,7 +8,7 @@ Usage:
 """
 import typer
 
-from .commands import convert_issues, link_prs, audit_codebase
+from .commands import convert_issues, link_prs, audit_codebase, review_prs
 
 app = typer.Typer(help="AI-assisted GitHub issue/PR maintenance CLI.")
 
@@ -45,6 +45,19 @@ def audit_cmd(
 ):
     """Scan a local codebase and file GitHub issues for new bugs found by AI review."""
     audit_codebase.audit_and_create_issues(path, max_bugs=max_bugs, dry_run=dry_run)
+
+
+@app.command("review")
+def review_cmd(
+    auto_merge: bool = typer.Option(
+        False, "--auto-merge",
+        help="Merge a PR automatically if the AI review approves it AND GitHub reports it mergeable. "
+             "Off by default -- review comments are posted either way; merging stays manual unless you opt in.",
+    ),
+    delay: int = typer.Option(5, "--delay", help="Seconds to pause between PR reviews (rate-limit courtesy)."),
+):
+    """Post a structured AI code review comment on each open PR."""
+    review_prs.review_open_pull_requests(auto_merge=auto_merge, delay_seconds=delay)
 
 
 def main():

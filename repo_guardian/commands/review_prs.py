@@ -1,0 +1,93 @@
+"""Post AI-generated review comments on open PRs. Auto-merge is opt-in and off
+by default -- a review verdict alone should not silently merge code."""
+import time
+
+from ..ai_providers import analyze_with_ai_fallback
+from ..github_client import get_repo
+
+REVIEW_MARKER = "Issue Resolution Check"
+APPROVE_PHRASE = "It can be merged."
+
+
+def _build_prompt(pr, conflict_status: str, combined_diff: str) -> str:
+    return f"""You are a strict, uncompromising code reviewer and security auditor.
+Do not give the benefit of the doubt.
+
+PR Title: {pr.title}
+PR Description: {pr.body or "No description provided."}
+Merge Conflict Status: {conflict_status}
+
+Code Changes (Diff):
+{combined_diff}
+
+Provide a review structured with these sections:
+1. **Issue Resolution Check**: Does this PR completely and correctly solve the described problem, without side effects?
+2. **Merge Conflict Status**: Address whether a conflict exists and the root cause if so.
+3. **Errors & Bugs Check**: Syntax errors, logic bugs, missing requirements, security risks, anti-patterns.
+4. **Suggested Fixes**: Clear, actionable fixes for anything found.
+
+CRITICAL RULES:
+- No emojis.
+- If there are logical bugs, missing requirements, unhandled error cases, or broken logic, you MUST write "It cannot be merged."
+- Only write "It can be merged." if the code is completely sound, clean, secure, and has zero functional defects.
+- At the very bottom, state exactly one of: "It can be merged." OR "It cannot be merged."
+"""
+
+
+def review_open_pull_requests(auto_merge: bool = False, delay_seconds: int = 5) -> None:
+    repo = get_repo()
+    open_prs = list(repo.get_pulls(state="open"))
+
+    for pr in open_prs:
+        print(f"Analyzing PR #{pr.number}: {pr.title}")
+
+        comments = list(pr.get_issue_comments())
+        already_reviewed = any(REVIEW_MARKER in c.body for c in comments)
+        commits = list(pr.get_commits())
+        latest_commit_time = commits[-1].commit.author.date if commits else None
+
+        if already_reviewed and latest_commit_time:
+            last_review_time = max(
+                (c.created_at for c in comments if REVIEW_MARKER in c.body), default=None
+            )
+            if last_review_time and last_review_time >= latest_commit_time:
+                print(f"  Skipping: already reviewed, no new commits since.")
+                continue
+
+        mergeable = pr.mergeable
+        conflict_status = "No merge conflicts detected."
+        if mergeable is False:
+            conflict_status = "Merge conflict exists; cannot be cleanly merged automatically."
+        elif mergeable is None:
+            conflict_status = "Merge status still computing by GitHub; check manually."
+
+        diff_data = [f"File: {f.filename}\nPatch:\n{f.patch}\n" for f in pr.get_files()]
+        combined_diff = "\n".join(diff_data)
+
+        prompt = _build_prompt(pr, conflict_status, combined_diff)
+
+        try:
+            review_comment = analyze_with_ai_fallback(prompt)
+            print(f"  Posting review comment...")
+            pr.create_issue_comment(review_comment)
+
+            approved = APPROVE_PHRASE in review_comment
+
+            if auto_merge and approved and mergeable is True:
+                print(f"  --auto-merge set and PR approved. Merging PR #{pr.number}...")
+                try:
+                    pr.merge(commit_message=f"Auto-merging PR #{pr.number} via repo-guardian")
+                    print(f"  Merged PR #{pr.number}.")
+                except Exception as merge_err:
+                    print(f"  Merge failed: {merge_err}")
+            elif approved:
+                print(f"  PR #{pr.number} approved by review, but auto-merge is off (or not mergeable). Merge manually.")
+            else:
+                print(f"  PR #{pr.number} did not pass review.")
+
+        except Exception as err:
+            print(f"  FAILED on PR #{pr.number}: {err}")
+
+        time.sleep(delay_seconds)
+
+    print("Done reviewing PRs.")
