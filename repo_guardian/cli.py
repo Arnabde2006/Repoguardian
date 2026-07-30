@@ -42,9 +42,19 @@ def audit_cmd(
     path: str = typer.Option(..., "--path", help="Local project directory to scan."),
     max_bugs: int = typer.Option(2, "--max-bugs", help="Max new issues to file per run."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Print findings without creating issues."),
+    max_files: int = typer.Option(40, "--max-files", help="Max number of source files to include in the scan."),
+    lines: int = typer.Option(10, "--lines", help="Lines-per-file preview included in the scan."),
+    max_chars: int = typer.Option(
+        12000, "--max-chars",
+        help="Hard cap on the codebase summary size sent to the AI. Lower this if you hit a "
+             "'request too large' / 413 error from your AI provider's token-per-minute limit.",
+    ),
 ):
     """Scan a local codebase and file GitHub issues for new bugs found by AI review."""
-    audit_codebase.audit_and_create_issues(path, max_bugs=max_bugs, dry_run=dry_run)
+    audit_codebase.audit_and_create_issues(
+        path, max_bugs=max_bugs, dry_run=dry_run,
+        max_files=max_files, lines_per_file=lines, max_chars=max_chars,
+    )
 
 
 @app.command("review")

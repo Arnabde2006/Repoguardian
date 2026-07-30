@@ -16,7 +16,7 @@ DEFAULT_EXTENSIONS = (".js", ".ts", ".py", ".jsx", ".tsx", ".json")
 IGNORED_DIRS = {"node_modules", ".git", ".github", ".husky", "dist", "build", "coverage", "venv", "__pycache__"}
 
 
-def _scan_project(project_dir: str, extensions=DEFAULT_EXTENSIONS, max_files: int = 100, lines_per_file: int = 15) -> str:
+def _scan_project(project_dir: str, extensions=DEFAULT_EXTENSIONS, max_files: int = 40, lines_per_file: int = 10, max_chars: int = 12000) -> str:
     if not os.path.exists(project_dir):
         raise SystemExit(f"Path does not exist: {project_dir}")
 
@@ -39,15 +39,29 @@ def _scan_project(project_dir: str, extensions=DEFAULT_EXTENSIONS, max_files: in
             summaries.append(f"FILE: {rel_path}\nPreview:\n{preview}\n---")
         except Exception:
             continue
-    return "\n".join(summaries)
+    combined = "\n".join(summaries)
+    if len(combined) > max_chars:
+        console.warn(
+            f"Codebase summary is {len(combined)} chars, trimming to {max_chars} "
+            f"to stay under the AI provider's per-request token limit."
+        )
+        combined = combined[:max_chars] + "\n\n[...truncated to fit token budget...]"
+    return combined
 
 
-def audit_and_create_issues(project_dir: str, max_bugs: int = 2, dry_run: bool = False) -> None:
+def audit_and_create_issues(
+    project_dir: str,
+    max_bugs: int = 2,
+    dry_run: bool = False,
+    max_files: int = 40,
+    lines_per_file: int = 10,
+    max_chars: int = 12000,
+) -> None:
     repo = get_repo()
     open_issues = list(repo.get_issues(state="open"))
     existing_titles = [i.title.lower() for i in open_issues if not i.pull_request]
 
-    codebase_summary = _scan_project(project_dir)
+    codebase_summary = _scan_project(project_dir, max_files=max_files, lines_per_file=lines_per_file, max_chars=max_chars)
     if not codebase_summary:
         print("No source files found to audit. Check the path and extensions.")
         return
