@@ -6,6 +6,7 @@ import os
 from ..ai_providers import analyze_with_ai_fallback
 from ..github_client import get_repo
 from .. import memory
+from .. import console
 
 MEMORY_KEY = "codebase_audit"
 
@@ -26,7 +27,7 @@ def _scan_project(project_dir: str, extensions=DEFAULT_EXTENSIONS, max_files: in
             if file.endswith(extensions):
                 code_files.append(os.path.join(root, file))
 
-    print(f"Found {len(code_files)} code file(s) under {project_dir}")
+    console.info(f"Found {len(code_files)} code file(s) under {project_dir}")
 
     summaries = []
     for path in code_files[:max_files]:
@@ -81,11 +82,11 @@ LABELS: <comma separated labels>
 If no new bugs are found, output exactly: NO_NEW_BUGS
 Do not use emojis."""
 
-    print("Running AI audit...")
+    console.rule("AI Audit")
     ai_response = analyze_with_ai_fallback(prompt)
 
     if "NO_NEW_BUGS" in ai_response:
-        print("No new unique bugs found.")
+        console.info("No new unique bugs found.")
         return
 
     for raw in ai_response.split("---ISSUE_BOUNDARY---"):
@@ -106,18 +107,18 @@ Do not use emojis."""
             body = "\n".join(body_lines).strip()
 
             if title.lower() in existing_titles:
-                print(f"Skipping duplicate: '{title}'")
+                console.warn(f"Skipping duplicate: '{title}'")
                 continue
 
             if dry_run:
-                print(f"[dry-run] Would create issue: '{title}' with labels {labels}")
+                console.info(f"[dry-run] Would create: '{title}' with labels {labels}")
                 continue
 
             issue = repo.create_issue(title=title, body=body, labels=labels)
-            print(f"Created Issue #{issue.number}: {issue.html_url}")
+            console.success(f"Created Issue #{issue.number}: {issue.html_url}")
 
         except Exception as err:
-            print(f"Failed to parse/create an issue block: {err}")
+            console.error(f"Failed to parse/create an issue block: {console.short_error(err)}")
 
     mem = memory.load(MEMORY_KEY)
     mem["last_run_project_dir"] = project_dir

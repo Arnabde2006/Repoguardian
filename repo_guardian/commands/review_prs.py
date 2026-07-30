@@ -4,6 +4,7 @@ import time
 
 from ..ai_providers import analyze_with_ai_fallback
 from ..github_client import get_repo
+from .. import console
 
 REVIEW_MARKER = "Issue Resolution Check"
 APPROVE_PHRASE = "It can be merged."
@@ -39,7 +40,7 @@ def review_open_pull_requests(auto_merge: bool = False, delay_seconds: int = 5) 
     open_prs = list(repo.get_pulls(state="open"))
 
     for pr in open_prs:
-        print(f"Analyzing PR #{pr.number}: {pr.title}")
+        console.rule(f"PR #{pr.number}: {pr.title}")
 
         comments = list(pr.get_issue_comments())
         already_reviewed = any(REVIEW_MARKER in c.body for c in comments)
@@ -51,7 +52,7 @@ def review_open_pull_requests(auto_merge: bool = False, delay_seconds: int = 5) 
                 (c.created_at for c in comments if REVIEW_MARKER in c.body), default=None
             )
             if last_review_time and last_review_time >= latest_commit_time:
-                print(f"  Skipping: already reviewed, no new commits since.")
+                console.info("Skipping: already reviewed, no new commits since.")
                 continue
 
         mergeable = pr.mergeable
@@ -68,26 +69,26 @@ def review_open_pull_requests(auto_merge: bool = False, delay_seconds: int = 5) 
 
         try:
             review_comment = analyze_with_ai_fallback(prompt)
-            print(f"  Posting review comment...")
+            console.info("Posting review comment...")
             pr.create_issue_comment(review_comment)
 
             approved = APPROVE_PHRASE in review_comment
 
             if auto_merge and approved and mergeable is True:
-                print(f"  --auto-merge set and PR approved. Merging PR #{pr.number}...")
+                console.info(f"--auto-merge set and PR approved. Merging PR #{pr.number}...")
                 try:
                     pr.merge(commit_message=f"Auto-merging PR #{pr.number} via repo-guardian")
-                    print(f"  Merged PR #{pr.number}.")
+                    console.success(f"Merged PR #{pr.number}.")
                 except Exception as merge_err:
-                    print(f"  Merge failed: {merge_err}")
+                    console.error(f"Merge failed: {console.short_error(merge_err)}")
             elif approved:
-                print(f"  PR #{pr.number} approved by review, but auto-merge is off (or not mergeable). Merge manually.")
+                console.success(f"PR #{pr.number} approved. Auto-merge is off (or not mergeable) -- merge manually.")
             else:
-                print(f"  PR #{pr.number} did not pass review.")
+                console.warn(f"PR #{pr.number} did not pass review.")
 
         except Exception as err:
-            print(f"  FAILED on PR #{pr.number}: {err}")
+            console.error(f"PR #{pr.number}: {console.short_error(err)}")
 
         time.sleep(delay_seconds)
 
-    print("Done reviewing PRs.")
+    console.rule("Done reviewing PRs")

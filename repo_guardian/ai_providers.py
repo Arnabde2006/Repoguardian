@@ -1,6 +1,7 @@
 """AI provider abstraction with automatic fallback: Gemini -> Groq -> OpenRouter."""
 import requests
 from .config import Config
+from . import console
 
 
 def call_gemini(prompt: str) -> str:
@@ -58,8 +59,10 @@ def analyze_with_ai_fallback(prompt: str) -> str:
     last_err = None
     for name, fn in providers:
         try:
-            return fn(prompt)
+            result = fn(prompt)
+            console.success(f"{name} responded")
+            return result
         except Exception as e:
-            print(f"  -> {name} failed: {e}")
+            console.warn(f"{name} failed: {console.short_error(e)}")
             last_err = e
-    raise RuntimeError(f"All AI providers failed. Last error: {last_err}")
+    raise RuntimeError(f"All AI providers failed. Last error: {console.short_error(last_err)}")
