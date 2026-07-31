@@ -88,10 +88,19 @@ LABELS: <comma separated labels>
 4. Impact:
 <bullet list>
 5. Suggested Fix:
-<description and/or code snippet>
+<1 sentence of context, then a fenced code block with the actual corrected
+code -- a real snippet someone could paste in, not a description of what to
+change. Reference the exact file and function/line from the preview above.>
+```<language>
+<the fix, as real code>
+```
 6. Verification:
 <checklist>
 ---ISSUE_BOUNDARY---
+
+If you cannot produce a real, concrete code snippet for the fix, it is not
+specific enough to file -- skip that finding rather than describing a fix in
+prose.
 
 If no new bugs are found, output exactly: NO_NEW_BUGS
 Do not use emojis."""

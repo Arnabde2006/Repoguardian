@@ -5,8 +5,8 @@ AI-assisted GitHub issue/PR maintenance CLI. Consolidates four workflows into on
 - **convert-issues** — turn local markdown files into GitHub issues (with `Labels:` support)
 - **fix-labels** — backfill a default label onto any open issue with zero labels
 - **link-prs** — AI-verify which open PRs solve which open issues, link them (`Closes #N` / `Fixes part of #N`), and comment on the issue. Caches results by commit SHA so re-runs don't re-spend AI tokens on unchanged PRs.
-- **audit** — scan a local project directory and file GitHub issues for new bugs found by AI code review (skips anything that duplicates an existing open issue)
-- **review** — post a structured AI code review comment on every open PR. Skips PRs already reviewed since their last commit. Merging is **manual by default** — pass `--auto-merge` to let it merge a PR automatically, but only when the AI review approves it *and* GitHub itself reports the PR as mergeable.
+- **audit** — scan a local project directory and file GitHub issues for new bugs found by AI code review (skips anything that duplicates an existing open issue). Each finding includes a concrete, pasteable code fix, not just a description.
+- **review** — post a structured AI code review comment on every open PR. Skips PRs already reviewed since their last commit. Every blocking issue and suggestion includes an actual fix code snippet, not just prose advice. Merging is **manual by default** — pass `--auto-merge` to let it merge a PR automatically, but only when the AI review approves it, GitHub reports the PR as mergeable, *and* CI/CD is green.
 
 ## Setup
 
@@ -37,6 +37,25 @@ repo-guardian review --auto-merge                # opt-in only, see caution belo
 ```
 
 Run `repo-guardian --help` or `repo-guardian <command> --help` for full option lists.
+
+## Automated auditing (`scripts/auto_audit.py`)
+
+A wrapper around `repo-guardian audit` with preset defaults and timestamped
+logging, so you don't have to type the full command each time -- and so it
+can run unattended on a schedule.
+
+```bash
+python scripts/auto_audit.py                       # runs against the preset project path
+python scripts/auto_audit.py --dry-run              # preview only
+python scripts/auto_audit.py --path "/other/project" --max-bugs 5
+```
+
+Each run writes a full timestamped log to `logs/audit-<timestamp>.log` (gitignored).
+The default `--path` is set inside the script -- edit `DEFAULT_PROJECT_PATH` in
+`scripts/auto_audit.py` to point at your own project.
+
+To schedule it unattended (e.g. nightly), see the docstring at the top of
+`scripts/auto_audit.py` for exact Windows Task Scheduler and cron setup steps.
 
 ## Notes
 

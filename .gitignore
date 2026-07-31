@@ -3,6 +3,7 @@ __pycache__/
 *.pyc
 .repo_guardian_memory/
 .repo_guardian_logs/
+logs/
 *.egg-info/
 build/
 dist/

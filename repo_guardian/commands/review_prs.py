@@ -147,12 +147,26 @@ Provide a review structured with exactly these sections:
    by this diff, or a failing/pending CI/CD status. A CI/CD Status of
    "failure" is ALWAYS a blocking issue on its own, no matter how clean the
    code looks. If there are no blocking issues, write exactly: None.
+
+   For EACH blocking issue, use this exact sub-format:
+   - **File:** <path from the diff, or "N/A" for CI/process issues>
+   - **Problem:** <1-2 sentences, specific to this diff, not generic advice>
+   - **Fix:**
+     ```<language>
+     <a concrete, minimal code change that resolves it -- a real snippet the
+     author could paste in, not a description of what they should do>
+     ```
 4. **Suggestions (non-blocking)**: Optional improvements -- style, logging,
    nice-to-haves, follow-up hardening. These must never cause a rejection on
-   their own. If none, write: None.
+   their own. If none, write: None. Use the same File / Problem / Fix format
+   as section 3, including a code snippet, so each suggestion is directly
+   actionable rather than vague advice.
 
 CRITICAL RULES:
 - No emojis.
+- Every Fix must be an actual code snippet in a fenced code block, not a
+  sentence describing what to change. If you can't produce a concrete snippet
+  for something, it likely belongs in Suggestions rather than Blocking Issues.
 - Section 3 (Blocking Issues) and section 4 (Suggestions) must not overlap.
 - Your verdict MUST be consistent with section 3: if Blocking Issues is
   "None", the verdict MUST be MERGE. If Blocking Issues lists at least one
